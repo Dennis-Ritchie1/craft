@@ -104,12 +104,40 @@ describe('POST /api/auth/signin', () => {
         expect(res.status).toBe(400);
     });
 
+    it('returns 400 for empty input', async () => {
+        const { POST } = await import('./signin/route');
+        const res = await POST(post('/api/auth/signin', {}));
+        expect(res.status).toBe(400);
+        expect((await res.json()).details).toBeDefined();
+        expect(mockSignIn).not.toHaveBeenCalled();
+    });
+
+    it('returns 400 for malformed JSON body', async () => {
+        const { POST } = await import('./signin/route');
+        const req = new NextRequest('http://localhost/api/auth/signin', {
+            method: 'POST',
+            body: '{not-json',
+            headers: { 'Content-Type': 'application/json' },
+        });
+        const res = await POST(req);
+        expect(res.status).toBe(400);
+        expect(mockSignIn).not.toHaveBeenCalled();
+    });
+
     it('returns 401 for invalid credentials', async () => {
         mockSignIn.mockResolvedValue({ user: null, session: null, error: { code: 'SIGNIN_ERROR', message: 'Invalid email or password.' } });
         const { POST } = await import('./signin/route');
         const res = await POST(post('/api/auth/signin', { email: 'a@b.com', password: 'wrong' }));
         expect(res.status).toBe(401);
         expect((await res.json()).error).toBe('Invalid email or password.');
+    });
+
+    it('returns 403 when signin is denied', async () => {
+        mockSignIn.mockResolvedValue({ user: null, session: null, error: { code: 'SIGNIN_DENIED', message: 'Account access denied.' } });
+        const { POST } = await import('./signin/route');
+        const res = await POST(post('/api/auth/signin', { email: 'a@b.com', password: 'correct' }));
+        expect(res.status).toBe(403);
+        expect((await res.json()).error).toBe('Account access denied.');
     });
 
     it('returns 200 with user and session on success', async () => {
@@ -120,5 +148,24 @@ describe('POST /api/auth/signin', () => {
         const body = await res.json();
         expect(body.user.id).toBe('u1');
         expect(body.session.accessToken).toBe('tok');
+    });
+
+    it('returns 500 when signin service times out', async () => {
+        mockSignIn.mockRejectedValue(new Error('Request timed out'));
+        const { POST } = await import('./signin/route');
+        const res = await POST(post('/api/auth/signin', { email: 'a@b.com', password: 'correct' }));
+        expect(res.status).toBe(500);
+        expect((await res.json()).error).toBeDefined();
+    });
+
+    it('allows retry after a transient signin failure', async () => {
+        mockSignIn.mockResolvedValueOnce({ user: null, session: null, error: { code: 'SIGNIN_ERROR', message: 'Temporary failure' } });
+        mockSignIn.mockResolvedValueOnce(successResult);
+        const { POST } = await import('./signin/route');
+        const first = await POST(post('/api/auth/signin', { email: 'a@b.com', password: 'correct' }));
+        expect(first.status).toBe(401);
+        const second = await POST(post('/api/auth/signin', { email: 'a@b.com', password: 'correct' }));
+        expect(second.status).toBe(200);
+        expect(mockSignIn).toHaveBeenCalledTimes(2);
     });
 });
