@@ -29,6 +29,26 @@ describe('POST /api/auth/signup', () => {
         expect((await res.json()).details).toBeDefined();
     });
 
+    it('returns 400 for empty input', async () => {
+        const { POST } = await import('./signup/route');
+        const res = await POST(post('/api/auth/signup', {}));
+        expect(res.status).toBe(400);
+        expect((await res.json()).details).toBeDefined();
+        expect(mockSignUp).not.toHaveBeenCalled();
+    });
+
+    it('returns 400 for malformed JSON body', async () => {
+        const { POST } = await import('./signup/route');
+        const req = new NextRequest('http://localhost/api/auth/signup', {
+            method: 'POST',
+            body: '{not-json',
+            headers: { 'Content-Type': 'application/json' },
+        });
+        const res = await POST(req);
+        expect(res.status).toBe(400);
+        expect(mockSignUp).not.toHaveBeenCalled();
+    });
+
     it('returns 400 when service returns an error', async () => {
         mockSignUp.mockResolvedValue({ user: null, session: null, error: { code: 'SIGNUP_ERROR', message: 'Email taken' } });
         const { POST } = await import('./signup/route');
@@ -52,6 +72,25 @@ describe('POST /api/auth/signup', () => {
         const body = await res.json();
         expect(body.user.id).toBe('u1');
         expect(body.session.accessToken).toBe('tok');
+    });
+
+    it('returns 500 when signup service times out', async () => {
+        mockSignUp.mockRejectedValue(new Error('Request timed out'));
+        const { POST } = await import('./signup/route');
+        const res = await POST(post('/api/auth/signup', { email: 'a@b.com', password: 'password123' }));
+        expect(res.status).toBe(500);
+        expect((await res.json()).error).toBeDefined();
+    });
+
+    it('allows retry after a transient signup failure', async () => {
+        mockSignUp.mockResolvedValueOnce({ user: null, session: null, error: { code: 'SIGNUP_ERROR', message: 'Temporary failure' } });
+        mockSignUp.mockResolvedValueOnce(successResult);
+        const { POST } = await import('./signup/route');
+        const first = await POST(post('/api/auth/signup', { email: 'a@b.com', password: 'password123' }));
+        expect(first.status).toBe(400);
+        const second = await POST(post('/api/auth/signup', { email: 'a@b.com', password: 'password123' }));
+        expect(second.status).toBe(201);
+        expect(mockSignUp).toHaveBeenCalledTimes(2);
     });
 });
 
