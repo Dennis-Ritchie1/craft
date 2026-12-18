@@ -20,6 +20,7 @@ functions/
 ├── regional-auth/                           # Regional authentication services
 │   ├── auth-utils.ts                       # Shared auth utilities
 │   ├── sign-up.ts                          # User registration edge function
+│   ├── sign-up-validation.ts               # Sign-up request validation and profile construction
 │   ├── sign-in.ts                          # User authentication edge function
 │   ├── token-refresh.ts                    # Token refresh edge function
 │   ├── consistency-validators.ts           # State consistency checking
@@ -71,10 +72,11 @@ Creates new user accounts with cross-region state synchronization.
 ```
 
 **Features**:
-- Email validation
-- Password strength validation
+- Request validation: body must be a JSON object, `email`/`password` must be non-empty strings, `metadata` (optional) must be an object. Malformed input returns `400` with `INVALID_REQUEST`, `MISSING_FIELDS`, `INVALID_EMAIL`, or `WEAK_PASSWORD`
+- Email format validation
+- Password strength validation (minimum 8 characters)
 - Cross-region profile synchronization
-- Subscription tier assignment (default: free)
+- Subscription tier assignment (default: free). `metadata` cannot set server-owned profile fields (`id`, `subscription_tier`, `created_at`, `region`); those are ignored
 - Audit logging
 
 #### Sign-In (`regional-auth/sign-in.ts`)
