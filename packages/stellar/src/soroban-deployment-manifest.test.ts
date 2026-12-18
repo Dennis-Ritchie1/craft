@@ -22,7 +22,7 @@ describe('Soroban deployment manifest inputs', () => {
             confirm: true,
         });
 
-        expect(result.success).toBe(true);
+        expect(result.ok).toBe(true);
         expect(result.error).toBeUndefined();
     });
 
@@ -34,7 +34,7 @@ describe('Soroban deployment manifest inputs', () => {
             confirm: false,
         });
 
-        expect(result.success).toBe(false);
+        expect(result.ok).toBe(false);
         expect(result.error).toMatch(/confirm/i);
     });
 
@@ -46,7 +46,7 @@ describe('Soroban deployment manifest inputs', () => {
             confirm: true,
         });
 
-        expect(result.success).toBe(false);
+        expect(result.ok).toBe(false);
         expect(result.error).toMatch(/testnet|sorobanRpcUrl/i);
     });
 });
