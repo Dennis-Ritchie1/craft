@@ -158,6 +158,10 @@ Refreshes expired access tokens with cross-region support.
 - New JWT token generation
 - Token consistency verification
 
+**Refresh token races**: refresh tokens are single-use. Concurrent requests in the same function instance that carry the same refresh token share one upstream refresh and receive the same result. A provider rejection of the token (`Invalid Refresh Token`, `Refresh Token Not Found`, `Refresh Token Already Used`, `Token expired`) is final and returns `401 REFRESH_FAILED` without trying other regions, since a lagging region could otherwise issue a session from a spent token. Transport or region errors still fall through to the next region. Coalescing is per instance only; concurrent requests that land on different instances are not coordinated, so clients should refresh once and reuse the rotated token.
+
+**Rollback**: no stored state changes. Reverting the commit restores the previous per-request refresh behavior.
+
 ### Health Check (`regional-health-check/index.ts`)
 
 Monitors regional Supabase instance health and availability.
