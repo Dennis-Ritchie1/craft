@@ -121,6 +121,21 @@ Authenticates users with automatic region detection and failover.
 - Cross-region authentication
 - Detailed error reporting
 
+**Error responses**:
+
+| HTTP | `error.code` | When |
+|------|--------------|------|
+| 400 | `INVALID_REQUEST` | Body is not valid JSON or not a JSON object, or `email`/`password` is not a string |
+| 400 | `MISSING_FIELDS` | `email` or `password` is missing or empty |
+| 401 | `AUTH_FAILED` | Every region rejected the credentials |
+| 401 | `TOKEN_ERROR` | Issued token failed verification |
+| 503 | `SERVICE_UNAVAILABLE` | At least one region was unreachable or returned an unexpected response and no region signed the user in. Retry the request. |
+| 500 | `INTERNAL_ERROR` | Unexpected server error |
+
+An unsupported `region` value is ignored and the detected region is used.
+
+> **Behaviour change:** previously, a region outage during sign-in was reported as `401 AUTH_FAILED`. Clients that treat `401` as "wrong password" should now handle `503 SERVICE_UNAVAILABLE` as retryable. Rollback: revert `regional-auth/sign-in.ts` and remove `regional-auth/sign-in-resolution.ts`; no data or schema changes are involved.
+
 #### Token Refresh (`regional-auth/token-refresh.ts`)
 
 Refreshes expired access tokens with cross-region support.
