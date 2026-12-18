@@ -241,6 +241,8 @@ https://<selected-region>.functions.supabase.co/functions/v1/regional-auth-sign-
 
 **Health probes**: before routing, the router probes each region's `regional-health-check` with `?region={region}` and treats the region as healthy only if that region appears in `healthyRegions`. Each probe is bounded by `REGION_HEALTH_PROBE_TIMEOUT_MS` (default `2000`); invalid values fall back to the default. A non-2xx status, malformed body, timeout, or network error marks only that region unhealthy.
 
+**Endpoint ordering**: healthy regions come first, then the detected region, then lower `priority` values, then region name (ascending). The order is the same regardless of the order regions are configured in.
+
 **Info endpoint** (get the routing decision without forwarding): triggered when `pathSegments[2] === 'info'` (i.e. a third path segment after `/router/{service}`) or when the query string includes `?info=true`, e.g.:
 ```
 GET /router/regional-auth-sign-in/info
