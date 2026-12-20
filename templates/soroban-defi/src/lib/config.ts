@@ -101,26 +101,59 @@ function validateHttpsUrl(
     return parsed.toString();
 }
 
+function isHttpUrl(value: string): boolean {
+    try {
+        const { protocol } = new URL(value);
+        return protocol === 'https:' || protocol === 'http:';
+    } catch {
+        return false;
+    }
+}
+
+// Returns the first candidate that is a non-empty, well-formed HTTP(S) URL,
+// otherwise the network default. Malformed overrides are ignored rather than
+// passed through to the RPC/Horizon clients.
+function pickUrl(fallback: string, ...candidates: Array<string | undefined>): string {
+    for (const candidate of candidates) {
+        const value = candidate?.trim();
+        if (value && isHttpUrl(value)) {
+            return value;
+        }
+    }
+    return fallback;
+}
+
 export function resolveStellarNetworkConfig(
     env: Record<string, string | undefined> = process.env,
 ): StellarNetworkConfig {
     const network = normalizeNetwork(env.NEXT_PUBLIC_STELLAR_NETWORK);
     const defaults = STELLAR_NETWORKS[network];
 
+    // Documented/injected names come first (see .env.example and README).
+    // The legacy NEXT_PUBLIC_STELLAR_* names are still honoured as a fallback.
+    const passphrase = (env.NEXT_PUBLIC_NETWORK_PASSPHRASE || env.NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE || '').trim();
+
     return {
         network,
         horizonUrl: validateHttpsUrl(
-            env.NEXT_PUBLIC_STELLAR_HORIZON_URL,
+            pickUrl(
+                defaults.horizonUrl,
+                env.NEXT_PUBLIC_HORIZON_URL,
+                env.NEXT_PUBLIC_STELLAR_HORIZON_URL,
+            ),
             defaults.horizonUrl,
             'NEXT_PUBLIC_STELLAR_HORIZON_URL',
         ),
         sorobanRpcUrl: validateHttpsUrl(
-            env.NEXT_PUBLIC_STELLAR_SOROBAN_RPC_URL,
+            pickUrl(
+                defaults.sorobanRpcUrl,
+                env.NEXT_PUBLIC_SOROBAN_RPC_URL,
+                env.NEXT_PUBLIC_STELLAR_SOROBAN_RPC_URL,
+            ),
             defaults.sorobanRpcUrl,
             'NEXT_PUBLIC_STELLAR_SOROBAN_RPC_URL',
         ),
-        networkPassphrase:
-            env.NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE || defaults.networkPassphrase,
+        networkPassphrase: passphrase || defaults.networkPassphrase,
     };
 }
 
