@@ -72,11 +72,29 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
  *   POST /api/admin/webhooks/dlq   – reprocess a single entry from this queue
  *   GET  /api/admin/webhooks/replay – list deliveries available for replay
  */
-export const GET = withAdminGuard(async (_req: NextRequest) => {
+export const GET = withAdminGuard(async (req: NextRequest) => {
+    const { searchParams } = new URL(req.url);
+    const tenantId = searchParams.get('tenantId');
+
+    if (tenantId !== null && tenantId.trim() === '') {
+        return NextResponse.json(
+            { error: 'Invalid tenantId filter' },
+            { status: 400 }
+        );
+    }
+
     const entries = webhookDLQ.list();
+    const filtered = tenantId
+        ? entries.filter((entry) => {
+              const entryTenantId =
+                  (entry as unknown as { tenantId?: unknown }).tenantId;
+              return entryTenantId === tenantId;
+          })
+        : entries;
+
     return NextResponse.json({
-        total: entries.length,
-        entries: sanitize(entries),
+        total: filtered.length,
+        entries: sanitize(filtered),
         _links: {
             combinedDlq: '/api/admin/dlq',
             webhookReplay: '/api/admin/webhooks/replay',

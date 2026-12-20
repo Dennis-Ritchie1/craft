@@ -245,8 +245,15 @@ export const POST = withAdminWebhookAuth(async (req: NextRequest) => {
     };
 
     try {
-        const body = await parseJsonBody(req);
-        if (!body) {
+        let body: any;
+        try {
+            body = await parseJsonBody(req);
+        } catch {
+            log.warn('Malformed JSON body in webhook replay request');
+            return badRequest('Invalid JSON body');
+        }
+
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
             return badRequest('Request body must be a valid JSON object');
         }
 
@@ -276,10 +283,30 @@ export const POST = withAdminWebhookAuth(async (req: NextRequest) => {
         }
 
         if (deliveryId !== undefined && (typeof deliveryId !== 'string' || deliveryId.trim() === '')) {
-            return NextResponse.json(
+            const res = NextResponse.json(
                 { error: 'deliveryId must be a non-empty string' },
                 { status: 400 }
             );
+            res.headers.set(CORRELATION_ID_HEADER, correlationId);
+            return res;
+        }
+
+        if (replayAll !== undefined && typeof replayAll !== 'boolean') {
+            const res = NextResponse.json(
+                { error: 'replayAll must be a boolean' },
+                { status: 400 }
+            );
+            res.headers.set(CORRELATION_ID_HEADER, correlationId);
+            return res;
+        }
+
+        if (hookId !== undefined && (typeof hookId !== 'number' || !Number.isFinite(hookId))) {
+            const res = NextResponse.json(
+                { error: 'hookId must be a number' },
+                { status: 400 }
+            );
+            res.headers.set(CORRELATION_ID_HEADER, correlationId);
+            return res;
         }
 
         // Replay a specific delivery
@@ -399,7 +426,10 @@ export const POST = withAdminWebhookAuth(async (req: NextRequest) => {
         return badRequest('Invalid request');
     } catch (error: any) {
         log.error('Unexpected error during webhook replay', error);
-        const res = NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+        const res = NextResponse.json(
+            { error: 'Internal server error' },
+            { status: 500 }
+        );
         res.headers.set(CORRELATION_ID_HEADER, correlationId);
         return res;
     }
@@ -479,7 +509,10 @@ export const PUT = withAdminWebhookAuth(async (req: NextRequest) => {
         return res;
     } catch (error: any) {
         log.error('Unexpected error detecting missed deliveries', error);
-        const res = NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+        const res = NextResponse.json(
+            { error: 'Internal server error' },
+            { status: 500 }
+        );
         res.headers.set(CORRELATION_ID_HEADER, correlationId);
         return res;
     }
