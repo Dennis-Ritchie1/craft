@@ -5,14 +5,16 @@ info:
   description: |
     Backend API contract. Customization validation error responses are normalized
     to a deterministic, secure envelope that never exposes secrets, credentials,
-    PII, or internal provider payloads.
+    PII, or internal provider payloads. Stripe billing portal sessions are
+    short-lived and expire; clients must handle expiry by requesting a fresh
+    portal session.
 paths:
   /customizations/validate:
     post:
       summary: Validate customization input
       operationId: validateCustomization
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema:
@@ -124,7 +126,73 @@ paths:
                   code: SERVICE_UNAVAILABLE
                   message: Customization validation is temporarily unavailable.
                   retryable: true
+  /billing/portal:
+    post:
+      summary: Create a Stripe billing portal session
+      description: |
+        Creates a short-lived Stripe billing portal session for the authenticated
+        user. The returned `expiresAt` is the session expiry timestamp (ISO 8601).
+        If the session has expired, clients should request a new session rather
+        than reusing the previous `url`.
+      operationId: createBillingPortalSession
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                returnUrl:
+                  type: string
+                  format: uri
+                  description: Optional URL to return to after leaving the portal.
+      responses:
+        '200':
+          description: Billing portal session created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingPortalSession'
+        '400':
+          description: Malformed request (e.g. invalid returnUrl).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Forbidden - caller is not permitted to access billing portal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: |
+            Conflict - the existing portal session has expired and cannot be
+            reused. Request a new session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '504':
+          description: Upstream Stripe request timed out. Safe to retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   schemas:
     CustomizationValidationRequest:
       type: object
@@ -201,3 +269,30 @@ components:
                     type: string
                   issue:
                     type: string
+    BillingPortalSession:
+      type: object
+      required:
+        - url
+        - expiresAt
+      properties:
+        url:
+          type: string
+          format: uri
+          description: Stripe-hosted billing portal URL.
+        expiresAt:
+          type: string
+          format: date-time
+          description: |
+            ISO 8601 timestamp at which the portal session expires. Clients must
+            not reuse the session after this time and should request a new one.
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          description: Machine-readable error code.
+        message:
+          type: string
+          description: Human-readable error message (no secrets or provider payloads).
