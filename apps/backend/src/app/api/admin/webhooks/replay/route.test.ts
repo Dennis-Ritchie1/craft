@@ -231,6 +231,16 @@ describe('Webhook Replay Route', () => {
             expect(mockWebhookDeliveryService.replayDelivery).not.toHaveBeenCalled();
         });
 
+        it('returns 500 when replayDelivery throws unexpectedly', async () => {
+            mockWebhookDeliveryService.replayDelivery.mockRejectedValue(new Error('Unexpected failure'));
+
+            const res = await POST(makeRequest('POST', { deliveryId: 'delivery-1' }));
+            expect(res.status).toBe(500);
+
+            const body = await res.json();
+            expect(body.error).toBeTruthy();
+        });
+
         it('returns 504 when replay times out', async () => {
             mockWebhookDeliveryService.replayDelivery.mockRejectedValue(
                 Object.assign(new Error('Replay timed out'), { code: 'ETIMEDOUT' })
