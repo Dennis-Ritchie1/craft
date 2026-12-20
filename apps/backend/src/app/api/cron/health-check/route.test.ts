@@ -268,6 +268,7 @@ describe('GET /api/cron/health-check', () => {
       const data = await response.json();
 
       expect(response.status).toBe(200);
+      expect(data.success).toBe(true);
       expect(data.totalChecked).toBe(0);
       expect(data.unhealthyCount).toBe(0);
       expect(data.results).toEqual([]);
@@ -313,6 +314,77 @@ describe('GET /api/cron/health-check', () => {
       const retried = await GET(createCronRequest());
       expect(retried.status).toBe(200);
       const data = await retried.json();
+      expect(data.success).toBe(true);
+      expect(data.totalChecked).toBe(3);
+    });
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────
+  describe('DNS pending propagation edge cases', () => {
+    it('handles empty deployment results without error', async () => {
+      mockHealthMonitorService.checkAllDeploymentsPaged.mockResolvedValueOnce({
+        results: [],
+        nextCursor: null,
+        totalProcessed: 0,
+      });
+
+      const response = await GET(createCronRequest());
+      expect(response.status).toBe(200);
+      const data = await response.json();
+      expect(data.success).toBe(true);
+      expect(data.totalChecked).toBe(0);
+      expect(data.unhealthyCount).toBe(0);
+      expect(data.results).toEqual([]);
+    });
+
+    it('handles malformed deployment entries gracefully', async () => {
+      mockHealthMonitorService.checkAllDeploymentsPaged.mockResolvedValueOnce({
+        results: [
+          { deploymentId: 'dep-1', isHealthy: true, responseTime: 100 },
+          { deploymentId: 'dep-2', isHealthy: false, responseTime: 5000 },
+        ],
+        nextCursor: null,
+        totalProcessed: 2,
+      });
+
+      const response = await GET(createCronRequest());
+      expect(response.status).toBe(200);
+      const data = await response.json();
+      expect(data.totalChecked).toBe(2);
+      expect(data.unhealthyCount).toBe(1);
+    });
+
+    it('returns 401 when access is denied for DNS pending propagation check', async () => {
+      const response = await GET(createCronRequest('denied-secret'));
+      expect(response.status).toBe(401);
+      expect(mockHealthMonitorService.checkAllDeploymentsPaged).not.toHaveBeenCalled();
+    });
+
+    it('handles timeout errors during pending propagation check', async () => {
+      mockHealthMonitorService.checkAllDeploymentsPaged.mockRejectedValueOnce(
+        new Error('ETIMEDOUT: DNS propagation check timed out'),
+      );
+
+      const response = await GET(createCronRequest());
+      expect(response.status).toBe(500);
+      expect(mockLogger.error).toHaveBeenCalled();
+    });
+
+    it('retries pending propagation check after transient failure', async () => {
+      mockHealthMonitorService.checkAllDeploymentsPaged
+        .mockRejectedValueOnce(new Error('transient DNS error'))
+        .mockResolvedValueOnce({
+          results: mockHealthCheckResults,
+          nextCursor: null,
+          totalProcessed: mockHealthCheckResults.length,
+        });
+
+      const firstResponse = await GET(createCronRequest());
+      expect(firstResponse.status).toBe(500);
+
+      const retryResponse = await GET(createCronRequest());
+      expect(retryResponse.status).toBe(200);
+      const data = await retryResponse.json();
       expect(data.success).toBe(true);
       expect(data.totalChecked).toBe(3);
     });

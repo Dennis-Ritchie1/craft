@@ -52,6 +52,7 @@ async function handleHealthCheck(req: NextRequest) {
         }> = [];
         let budgetExceeded = false;
         let completed = false;
+        let truncated = false;
 
         do {
             const page = await healthMonitorService.checkAllDeploymentsPaged({
@@ -66,6 +67,7 @@ async function handleHealthCheck(req: NextRequest) {
 
             if (Date.now() - startedAt > HEALTH_CHECK_BUDGET_MS) {
                 budgetExceeded = true;
+                truncated = true;
                 logger.warn(
                     'Health-check budget exceeded; resuming from cursor on next invocation',
                     {
@@ -87,6 +89,7 @@ async function handleHealthCheck(req: NextRequest) {
             totalChecked: allResults.length,
             unhealthyCount,
             completed,
+            truncated,
         });
 
         // A truncated sweep must not report a fully healthy state: surface the
@@ -98,6 +101,7 @@ async function handleHealthCheck(req: NextRequest) {
             partial: !completed,
             totalChecked: allResults.length,
             unhealthyCount,
+            truncated,
             results: allResults,
             vercelCircuitState: new VercelService().breaker.currentState,
         });
