@@ -17,6 +17,21 @@ function createServiceRoleClient() {
     return createSupabaseClient(url, serviceKey, { auth: { persistSession: false } });
 }
 
+/**
+ * Escape a single CSV cell.
+ * - Cells starting with a spreadsheet formula trigger (= + - @ tab CR) are prefixed
+ *   with a single quote so Excel/Sheets treat them as text (CSV formula injection).
+ * - Cells containing a delimiter, quote, or line break are wrapped in quotes with
+ *   embedded quotes doubled (RFC 4180).
+ */
+export function escapeCsvCell(value: string): string {
+    let cell = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+    if (/[",\r\n]/.test(cell)) {
+        cell = `"${cell.replace(/"/g, '""')}"`;
+    }
+    return cell;
+}
+
 // ── In-memory summary cache (60-second TTL) ───────────────────────────────────
 type CachedSummary = {
     value: Awaited<ReturnType<AnalyticsService['getAnalyticsSummary']>>;
@@ -174,7 +189,9 @@ export class AnalyticsService {
             row.recordedAt.toISOString(),
         ]);
 
-        return [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+        return [headers, ...rows]
+            .map((r) => r.map(escapeCsvCell).join(','))
+            .join('\n');
     }
 }
 
