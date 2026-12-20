@@ -4,12 +4,17 @@ import type { User, AuthResult, ProfileUpdate } from '@craft/types';
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD_LENGTH = 8;
 const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_APP_URL = 'http://localhost:3000';
+const DEFAULT_POST_RESET_PATH = '/app/settings';
+const MAX_REDIRECT_HOPS = 3;
+const REDIRECT_TIMEOUT_MS = 10_000;
 
 type ValidationResult = { ok: true; value: string } | { ok: false; code: string; message: string };
 
 export class AuthService {
     private readonly timeoutMs: number;
     private readonly inFlight = new Set<string>();
+    private readonly redirectHistory = new Map<string, number>();
 
     constructor(options: { timeoutMs?: number } = {}) {
         this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -126,6 +131,80 @@ export class AuthService {
         }
     }
 
+    /**
+     * Validate a redirect target so it can only point to a safe, same-origin path.
+     * Returns null when the target is malformed, external, or otherwise unsafe.
+     */
+    private sanitizeRedirectTarget(target: string | null | undefined): string | null {
+        if (!target || typeof target !== 'string') {
+            return null;
+        }
+
+        const trimmed = target.trim();
+        if (!trimmed) {
+            return null;
+        }
+
+        // Reject protocol-relative and absolute URLs to prevent open redirects.
+        if (trimmed.startsWith('//') || /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed)) {
+            return null;
+        }
+
+        if (!trimmed.startsWith('/')) {
+            return null;
+        }
+
+        // Reject control characters and backslashes that can be normalized into hosts.
+        if (/[\u0000-\u001f\u007f\\]/.test(trimmed)) {
+            return null;
+        }
+
+        return trimmed;
+    }
+
+    /**
+     * Build a validated redirect URL for auth flows, bounding repeated redirects
+     * to avoid redirect loops.
+     */
+    private buildRedirectUrl(nextPath?: string | null): string {
+        const base = (process.env.NEXT_PUBLIC_APP_URL ?? DEFAULT_APP_URL).replace(/\/+$/, '');
+        const safeNext = this.sanitizeRedirectTarget(nextPath) ?? DEFAULT_POST_RESET_PATH;
+
+        const hops = this.redirectHistory.get(safeNext) ?? 0;
+        if (hops >= MAX_REDIRECT_HOPS) {
+            this.redirectHistory.delete(safeNext);
+            return `${base}/auth/callback?next=${encodeURIComponent(DEFAULT_POST_RESET_PATH)}`;
+        }
+        this.redirectHistory.set(safeNext, hops + 1);
+
+        return `${base}/auth/callback?next=${encodeURIComponent(safeNext)}`;
+    }
+
+    /**
+     * Reset redirect-loop tracking, e.g. after a successful auth transition.
+     */
+    resetRedirectGuard(): void {
+        this.redirectHistory.clear();
+    }
+
+    /**
+     * Wrap a promise with a timeout so auth calls cannot hang indefinitely.
+     */
+    private async withTimeoutPromise<T>(promise: Promise<T>, ms: number = REDIRECT_TIMEOUT_MS): Promise<T> {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            return await Promise.race([
+                promise,
+                new Promise<never>((_, reject) => {
+                    timer = setTimeout(() => reject(new Error('AUTH_TIMEOUT')), ms);
+                }),
+            ]);
+        } finally {
+            if (timer) {
+                clearTimeout(timer);
+            }
+        }
+    }
     /**
      * Sign up a new user with email and password
      */
@@ -589,18 +668,49 @@ export const authService = new AuthService();
     /**
      * Send a password-reset email via Supabase.
      * Supabase handles the token generation and email delivery.
+     * Idempotent and safe to retry: malformed input is rejected and provider
+     * errors are sanitized so no internal payloads leak to callers.
      */
-    async resetPassword(email: string): Promise<void> {
-        const supabase = createClient();
-        const redirectTo = `${process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000'}/auth/callback?next=/app/settings`;
-
-        const { error } = await supabase.auth.resetPasswordForEmail(email, {
-            redirectTo,
-        });
-
-        if (error) {
-            throw new Error(error.message);
+    async resetPassword(email: string, nextPath?: string | null): Promise<void> {
+        const normalizedEmail = typeof email === 'string' ? email.trim() : '';
+        if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+            throw new Error('INVALID_EMAIL');
         }
+
+        const supabase = createClient();
+        const redirectTo = this.buildRedirectUrl(nextPath);
+
+        try {
+            const { error } = await this.withTimeout(
+                supabase.auth.resetPasswordForEmail(normalizedEmail, { redirectTo }),
+                REDIRECT_TIMEOUT_MS,
+            );
+
+            if (error) {
+                throw new Error(this.getReadableResetErrorMessage(error.message));
+            }
+        } catch (err) {
+            if (err instanceof Error && err.message === 'AUTH_TIMEOUT') {
+                throw new Error('Password reset request timed out. Please try again.');
+            }
+            if (err instanceof Error && err.message.startsWith('INVALID_EMAIL')) {
+                throw err;
+            }
+            throw new Error('Unable to send password reset email. Please try again.');
+        }
+    }
+
+    /**
+     * Sanitize password-reset provider errors into safe, user-facing messages.
+     */
+    private getReadableResetErrorMessage(message: string): string {
+        if (message.includes('rate limit') || message.includes('Too many')) {
+            return 'Too many password reset attempts. Please wait and try again.';
+        }
+        if (message.includes('User not found') || message.includes('not found')) {
+            return 'If an account exists for that email, a reset link has been sent.';
+        }
+        return 'Unable to send password reset email. Please try again.';
     }
 
     /**

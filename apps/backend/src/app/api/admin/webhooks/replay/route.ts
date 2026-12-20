@@ -85,6 +85,27 @@ async function parseJsonBody(req: NextRequest): Promise<Record<string, any> | nu
     }
 }
 
+const DEFAULT_REPLAY_LIMIT = 50;
+const MAX_REPLAY_LIMIT = 100;
+
+/**
+ * Parses and clamps a replay limit value.
+ * Returns null when the provided value is malformed (non-numeric, negative, or non-integer).
+ */
+function parseReplayLimit(raw: unknown): number | null {
+    if (raw === undefined || raw === null || raw === '') {
+        return DEFAULT_REPLAY_LIMIT;
+    }
+
+    const value = typeof raw === 'string' ? Number(raw) : raw;
+
+    if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value) || value < 1) {
+        return null;
+    }
+
+    return Math.min(value, MAX_REPLAY_LIMIT);
+}
+
 /**
  * GET /api/admin/webhooks/replay
  *
@@ -92,6 +113,7 @@ async function parseJsonBody(req: NextRequest): Promise<Record<string, any> | nu
  *
  * Query parameters:
  *   - type: 'failed' | 'missed' | 'all' (default: 'all')
+ *   - limit: number (optional, default 50, max 100)
  *
  * Returns:
  *   - deliveries: Array of deliveries that can be replayed
@@ -205,6 +227,7 @@ async function replayOne(
  *   - deliveryId: string (optional) - Specific delivery ID to replay
  *   - replayAll: boolean (optional) - Replay all failed/missed deliveries
  *   - hookId: number (required for missed deliveries) - GitHub webhook ID
+ *   - limit: number (optional, default 50, max 100) - Max deliveries to replay in bulk mode
  *
  * Returns:
  *   - success: boolean
@@ -252,6 +275,13 @@ export const POST = withAdminWebhookAuth(async (req: NextRequest) => {
             return badRequest('hookId must be a positive integer');
         }
 
+        if (deliveryId !== undefined && (typeof deliveryId !== 'string' || deliveryId.trim() === '')) {
+            return NextResponse.json(
+                { error: 'deliveryId must be a non-empty string' },
+                { status: 400 }
+            );
+        }
+
         // Replay a specific delivery
         if (deliveryId !== undefined) {
             if (!isValidDeliveryId(deliveryId)) {
@@ -280,6 +310,14 @@ export const POST = withAdminWebhookAuth(async (req: NextRequest) => {
 
         // Replay all failed/missed deliveries
         if (replayAll === true) {
+            const limit = parseReplayLimit(body.limit);
+            if (limit === null) {
+                return NextResponse.json(
+                    { error: `limit must be a positive integer (max ${MAX_REPLAY_LIMIT})` },
+                    { status: 400 }
+                );
+            }
+
             const deliveriesResult = await webhookDeliveryService.getDeliveriesForReplay();
 
             if (!deliveriesResult.success) {
@@ -294,7 +332,8 @@ export const POST = withAdminWebhookAuth(async (req: NextRequest) => {
                 return res;
             }
 
-            const deliveries = deliveriesResult.deliveries || [];
+            const allDeliveries = deliveriesResult.deliveries || [];
+            const deliveries = allDeliveries.slice(0, limit);
             const errors: Array<{ deliveryId: string; error: string }> = [];
             const seen = new Set<string>();
             let replayedCount = 0;
@@ -339,6 +378,8 @@ export const POST = withAdminWebhookAuth(async (req: NextRequest) => {
 
             log.info('Bulk replay completed', {
                 total: deliveries.length,
+                available: allDeliveries.length,
+                limit,
                 replayed: replayedCount,
                 errors: errors.length,
             });
@@ -347,6 +388,8 @@ export const POST = withAdminWebhookAuth(async (req: NextRequest) => {
                 success: true,
                 replayed: replayedCount,
                 total: deliveries.length,
+                available: allDeliveries.length,
+                limit,
                 errors: errors.length > 0 ? errors : undefined,
             });
             res.headers.set(CORRELATION_ID_HEADER, correlationId);
