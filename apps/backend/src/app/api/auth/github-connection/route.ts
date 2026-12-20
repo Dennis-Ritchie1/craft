@@ -15,18 +15,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { withAuth } from '@/lib/api/with-auth';
 
-const GITHUB_USERNAME_PATTERN = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
+// GitHub usernames: 1-39 chars, alphanumeric or single hyphens, cannot start/end
+// with a hyphen or contain consecutive hyphens. Normalize surrounding whitespace
+// before validation so accidental padding does not cause spurious failures.
+const githubUsername = z
+    .string()
+    .trim()
+    .min(1)
+    .max(39)
+    .regex(/^[a-zA-Z0-9](?:[a-zA-Z0-9]|-(?=[a-zA-Z0-9]))*$/, 'Invalid GitHub username');
 
 const schema = z.discriminatedUnion('connected', [
-    z.object({
-        connected: z.literal(true),
-        username: z
-            .string()
-            .trim()
-            .min(1)
-            .max(39)
-            .regex(GITHUB_USERNAME_PATTERN, 'Invalid GitHub username'),
-    }),
+    z.object({ connected: z.literal(true), username: githubUsername }),
     z.object({ connected: z.literal(false) }),
 ]);
 

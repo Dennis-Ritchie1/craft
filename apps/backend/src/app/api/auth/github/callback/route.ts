@@ -127,13 +127,21 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // The token must grant `repo` and `read:user` before any deployment work
     // is attempted. Missing scopes redirect to re-authorization rather than
     // surfacing a mid-deployment failure.
-    const scopeResult = await fetchAndValidateScopes(accessToken);
-    if (!scopeResult.valid) {
-        const missing = scopeResult.missingScopes.join(',');
-        return redirectErrorAndClear(
-            origin,
-            `insufficient_scopes&missing=${encodeURIComponent(missing)}`,
-        );
+    let scopeResult: Awaited<ReturnType<typeof fetchAndValidateScopes>>;
+    try {
+        scopeResult = await fetchAndValidateScopes(accessToken);
+    } catch {
+        return redirectErrorAndClear(origin, 'insufficient_scopes');
+    }
+
+    if (!scopeResult || !scopeResult.valid) {
+        const missing = Array.isArray(scopeResult?.missingScopes)
+            ? scopeResult.missingScopes.filter(Boolean).join(',')
+            : '';
+        const reason = missing
+            ? `insufficient_scopes&missing=${encodeURIComponent(missing)}`
+            : 'insufficient_scopes';
+        return redirectErrorAndClear(origin, reason);
     }
 
     // ── 6. Fetch GitHub username ──────────────────────────────────────────────
@@ -152,7 +160,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
         }
 
         const userData = (await userRes.json()) as { login?: string };
-        if (!userData.login) {
+        if (!userData.login || typeof userData.login !== 'string') {
             return redirectErrorAndClear(origin, 'user_fetch');
         }
 
